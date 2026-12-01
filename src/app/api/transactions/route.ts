@@ -19,6 +19,7 @@ export async function GET(request: NextRequest) {
 
     const creditorId = searchParams.get('creditorId');
     const unassigned = searchParams.get('unassigned');
+    const unallocated = searchParams.get('unallocated');
 
     const where: Record<string, unknown> = {};
 
@@ -32,6 +33,12 @@ export async function GET(request: NextRequest) {
       if (unassigned === 'true') {
         where.unitId = null;
         where.creditorId = null;
+        where.OR = [{ category: null }, { category: { not: 'savings' } }];
+      } else if (unallocated === 'true') {
+        where.monthAllocations = { none: {} };
+        where.OR = [{ category: null }, { category: { not: 'savings' } }];
+        if (unitId) where.unitId = unitId;
+        if (creditorId) where.creditorId = creditorId;
       } else {
         if (unitId) where.unitId = unitId;
         if (creditorId) where.creditorId = creditorId;

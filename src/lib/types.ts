@@ -36,6 +36,7 @@ export interface Unit {
   pastYearsDebt?: number;
   previousDebtRemaining?: number;
   unallocatedPayments?: { count: number; total: number };
+  attachments?: UnitAttachment[];
 }
 
 export interface Creditor {
@@ -59,6 +60,27 @@ export interface CreditorAttachment {
   filename: string;
   mimeType: string;
   size: number;
+  uploadedAt: string;
+}
+
+export type UnitAttachmentCategory =
+  | 'payment_agreement'
+  | 'notice'
+  | 'receipt'
+  | 'legal'
+  | 'other';
+
+export interface UnitAttachment {
+  id: string;
+  unitId: string;
+  name: string;
+  category: UnitAttachmentCategory | string;
+  description?: string | null;
+  filename: string;
+  mimeType: string;
+  size: number;
+  visibleToResident: boolean;
+  uploadedBy?: string | null;
   uploadedAt: string;
 }
 

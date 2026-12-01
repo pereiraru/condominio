@@ -65,7 +65,7 @@ COPY --from=builder /app/node_modules/xlsx ./node_modules/xlsx
 COPY --from=builder /app/extrato.xlsx ./
 
 # Create data and upload directories
-RUN mkdir -p /app/data /app/public/uploads/attachments && chown -R nextjs:nodejs /app/data /app/public/uploads
+RUN mkdir -p /app/data/unit-attachments /app/public/uploads/attachments && chown -R nextjs:nodejs /app/data /app/public/uploads
 
 USER nextjs
 

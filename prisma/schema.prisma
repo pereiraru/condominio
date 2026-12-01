@@ -45,8 +45,27 @@ model Unit {
   extraCharges        ExtraCharge[]
   descriptionMappings DescriptionMapping[]
   incidents           Incident[]
+  attachments         UnitAttachment[]
   createdAt           DateTime      @default(now())
   updatedAt           DateTime      @updatedAt
+}
+
+// Unit-specific private attachments (payment agreements, notices, receipts, legal docs)
+model UnitAttachment {
+  id                String   @id @default(cuid())
+  unitId            String
+  unit              Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  name              String
+  category          String   @default("other") // "payment_agreement" | "notice" | "receipt" | "legal" | "other"
+  description       String?
+  filename          String
+  mimeType          String
+  size              Int
+  visibleToResident Boolean  @default(true)
+  uploadedBy        String?
+  uploadedAt        DateTime @default(now())
+
+  @@index([unitId, uploadedAt])
 }
 
 // Unit owners/residents (multiple per unit, with ownership periods)

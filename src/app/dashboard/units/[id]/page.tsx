@@ -12,11 +12,12 @@ import ExtraChargesManager from '@/components/ExtraChargesManager';
 import IncidentReportModal from '@/components/IncidentReportModal';
 import IncidentDetailModal from '@/components/IncidentDetailModal';
 import UnitFinancialReportCard from '@/components/UnitFinancialReportCard';
+import UnitAttachmentsTab from '@/components/UnitAttachmentsTab';
 import type { UnitReportItem } from '@/app/dashboard/admin/budgets/types';
 import { LOCATION_LABEL_MAP, PRIORITY_STYLE_MAP, STATUS_STYLE_MAP } from '@/lib/incidentConstants';
-import { Unit, Transaction, Creditor, MonthPaymentStatus, FeeHistory, ExtraCharge, Owner, MonthExpectedBreakdown, DescriptionMapping, Incident } from '@/lib/types';
+import { Unit, Transaction, Creditor, MonthPaymentStatus, FeeHistory, ExtraCharge, Owner, MonthExpectedBreakdown, DescriptionMapping, Incident, UnitAttachment } from '@/lib/types';
 
-type TabType = 'financeira' | 'anomalias' | 'geral' | 'historico' | 'config';
+type TabType = 'financeira' | 'documentos' | 'anomalias' | 'geral' | 'historico' | 'config';
 
 interface EnhancedUnit extends Unit {
   transactions?: Transaction[];
@@ -110,6 +111,10 @@ export default function UnitDetailV2Page() {
   const [incidentReportOpen, setIncidentReportOpen] = useState(false);
   const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(null);
 
+  // Unit private attachments state
+  const [unitAttachments, setUnitAttachments] = useState<UnitAttachment[]>([]);
+  const [loadingAttachments, setLoadingAttachments] = useState(true);
+
   async function fetchUnitFinancialReport() {
     setLoadingReport(true);
     try {
@@ -138,10 +143,23 @@ export default function UnitDetailV2Page() {
     } catch (error) { console.error(error); }
   }
 
+  async function fetchUnitAttachments() {
+    setLoadingAttachments(true);
+    try {
+      const res = await fetch(`/api/units/${id}/attachments`);
+      if (res.ok) setUnitAttachments(await res.json());
+    } catch (error) {
+      console.error(error);
+    } finally {
+      setLoadingAttachments(false);
+    }
+  }
+
   useEffect(() => {
     fetchUnit();
     fetchUnitFinancialReport();
     fetchUnitIncidents();
+    fetchUnitAttachments();
     if (isAdmin) {
       fetchPaymentHistory();
       fetchFeeHistory();
@@ -393,6 +411,7 @@ export default function UnitDetailV2Page() {
 
   const visibleTabs = [
     { id: 'financeira', label: 'Situação Financeira', icon: 'M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z' },
+    { id: 'documentos', label: `Documentos (${unitAttachments.length})`, icon: 'M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13' },
     { id: 'anomalias', label: `Anomalias Registadas (${unitIncidents.length})`, icon: 'M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z' },
     ...(isAdmin
       ? [
@@ -490,6 +509,18 @@ export default function UnitDetailV2Page() {
                 Não foi possível carregar o relatório financeiro desta fração.
               </div>
             )
+          )}
+
+          {/* TAB: DOCUMENTOS EXCLUSIVOS DA FRAÇÃO */}
+          {activeTab === 'documentos' && (
+            <UnitAttachmentsTab
+              unitId={id}
+              unitCode={unit.code}
+              isAdmin={isAdmin}
+              attachments={unitAttachments}
+              loading={loadingAttachments}
+              onChanged={fetchUnitAttachments}
+            />
           )}
 
           {/* TAB 1: DADOS GERAIS (Admin Only) */}

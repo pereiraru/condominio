@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useState, Suspense, useRef } from 'react';
+import { useEffect, useState, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Sidebar from '@/components/Sidebar';
 import TransactionList from '@/components/TransactionList';
 import TransactionEditPanel from '@/components/TransactionEditPanel';
 import MonthCalendar from '@/components/MonthCalendar';
+import BankImportModal from '@/components/BankImportModal';
 import { Transaction, Unit, Creditor, MonthPaymentStatus } from '@/lib/types';
 
 interface DescriptionMapping {
@@ -41,39 +42,20 @@ function TransactionsContent() {
 
   const [saving, setSaving] = useState(false);
 
-    const [importing, setImporting] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
 
-    const [importResult, setImportResult] = useState<{
-
-      success: boolean;
-
-      message: string;
-
-      importedCount: number;
-
-      duplicateCount: number;
-
-      updatedCount: number;
-
-      autoAssignedCount: number;
-
-      latestBalance: number;
-
-      errors: string[];
-
-    } | null>(null);
-
-    const fileInputRef = useRef<HTMLInputElement>(null);
-
-    const [autoAssigning, setAutoAssigning] = useState(false);
-    const [autoAssignResult, setAutoAssignResult] = useState<{
-      success: boolean;
-      assigned: number;
-      allocated: number;
-      totalUnassigned: number;
-      needsManualAllocation?: number;
-    } | null>(null);
-    const [unassignedCount, setUnassignedCount] = useState<number>(0);
+  const [autoAssigning, setAutoAssigning] = useState(false);
+  const [autoAssignResult, setAutoAssignResult] = useState<{
+    success: boolean;
+    assigned: number;
+    allocated: number;
+    totalUnassigned: number;
+    needsManualAllocation?: number;
+    reconciledInvoices?: number;
+    details?: { description: string; assignedTo: string; month: string; status: string }[];
+  } | null>(null);
+  const [showAutoAssignDetails, setShowAutoAssignDetails] = useState(false);
+  const [unassignedCount, setUnassignedCount] = useState<number>(0);
 
 
 
@@ -270,6 +252,10 @@ function TransactionsContent() {
       if (filter.entityFilter === 'unassigned') {
 
         params.set('unassigned', 'true');
+
+      } else if (filter.entityFilter === 'unallocated') {
+
+        params.set('unallocated', 'true');
 
       } else if (filter.entityFilter.startsWith('unit:')) {
 
@@ -686,6 +672,7 @@ function TransactionsContent() {
   async function handleAutoAssign() {
     setAutoAssigning(true);
     setAutoAssignResult(null);
+    setShowAutoAssignDetails(false);
     try {
       const res = await fetch('/api/transactions/auto-assign', { method: 'POST' });
       if (res.ok) {
@@ -704,186 +691,6 @@ function TransactionsContent() {
     } finally {
       setAutoAssigning(false);
     }
-  }
-
-  async function handleImportExtrato(e: React.ChangeEvent<HTMLInputElement>) {
-
-    const file = e.target.files?.[0];
-
-    if (!file) return;
-
-
-
-    setImporting(true);
-
-    setImportResult(null);
-
-
-
-    try {
-
-      const formData = new FormData();
-
-      formData.append('file', file);
-
-
-
-      const res = await fetch('/api/import/bank-extract', {
-
-        method: 'POST',
-
-        body: formData,
-
-      });
-
-
-
-            const data = await res.json();
-
-
-
-            if (res.ok) {
-
-
-
-              setImportResult(data);
-
-
-
-              fetchTransactions();
-
-
-
-            } else {
-
-
-
-              setImportResult({ 
-
-
-
-                success: false, 
-
-
-
-                message: data.error || 'Erro na importação',
-
-
-
-                importedCount: 0,
-
-
-
-                duplicateCount: 0,
-
-
-
-                updatedCount: 0,
-
-
-
-                autoAssignedCount: 0,
-
-
-
-                latestBalance: 0,
-
-
-
-                errors: [data.error || 'Erro desconhecido']
-
-
-
-              });
-
-
-
-            }
-
-
-
-      
-
-        } catch {
-
-
-
-      
-
-          setImportResult({ 
-
-
-
-      
-
-            success: false, 
-
-
-
-      
-
-            message: 'Erro de ligação ao servidor',
-
-
-
-      
-
-            importedCount: 0,
-
-
-
-      
-
-            duplicateCount: 0,
-
-
-
-      
-
-            updatedCount: 0,
-
-
-
-      
-
-            autoAssignedCount: 0,
-
-
-
-      
-
-            latestBalance: 0,
-
-
-
-      
-
-            errors: ['Falha catastrófica no processamento']
-
-
-
-      
-
-          });
-
-
-
-      
-
-        } finally {
-
-
-
-      
-
-    
-
-      setImporting(false);
-
-      if (fileInputRef.current) fileInputRef.current.value = '';
-
-    }
-
   }
 
 
@@ -1096,41 +903,15 @@ function TransactionsContent() {
           </div>
 
           <div className="flex gap-2">
-
-                        <input
-
-                          type="file"
-
-                          ref={fileInputRef}
-
-                          onChange={handleImportExtrato}
-
-                          accept=".txt,.xls,.xlsx,.csv"
-
-                          className="hidden"
-
-                        />
-
-            
-
-            <button 
-
-              className="btn-secondary flex items-center gap-2" 
-
-              onClick={() => fileInputRef.current?.click()}
-
-              disabled={importing}
-
+            <button
+              type="button"
+              className="btn-secondary flex items-center gap-2"
+              onClick={() => setShowImportModal(true)}
             >
-
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
-
               </svg>
-
-              {importing ? 'A importar...' : 'Importar Extrato'}
-
+              Importar Extrato
             </button>
 
             <button
@@ -1153,35 +934,41 @@ function TransactionsContent() {
 
 
         {autoAssignResult && (
-          <div className="mb-6 p-4 rounded-xl bg-blue-50 text-blue-800 border border-blue-100">
-            <div className="flex items-center justify-between">
+          <div className="mb-6 p-4 rounded-xl bg-blue-50 text-blue-800 border border-blue-100 space-y-2">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-medium">
                 Auto-atribuição concluída: {autoAssignResult.assigned} transações atribuídas, {autoAssignResult.allocated} alocações criadas
+                {autoAssignResult.reconciledInvoices && autoAssignResult.reconciledInvoices > 0 ? `, ${autoAssignResult.reconciledInvoices} faturas reconciliadas` : ''}
                 {autoAssignResult.needsManualAllocation && autoAssignResult.needsManualAllocation > 0 && (
                   <span className="text-amber-700"> — {autoAssignResult.needsManualAllocation} precisam de alocação manual</span>
                 )}
               </span>
-              <button onClick={() => setAutoAssignResult(null)} className="text-current opacity-50 hover:opacity-100">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M6 18L18 6M6 6l12 12" /></svg>
-              </button>
+              <div className="flex items-center gap-3 shrink-0">
+                {autoAssignResult.details && autoAssignResult.details.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAutoAssignDetails(!showAutoAssignDetails)}
+                    className="text-xs font-semibold underline hover:opacity-80"
+                  >
+                    {showAutoAssignDetails ? 'Ocultar detalhes' : `Ver detalhes (${autoAssignResult.details.length})`}
+                  </button>
+                )}
+                <button onClick={() => setAutoAssignResult(null)} className="text-current opacity-50 hover:opacity-100">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M6 18L18 6M6 6l12 12" /></svg>
+                </button>
+              </div>
             </div>
+            {showAutoAssignDetails && autoAssignResult.details && autoAssignResult.details.length > 0 && (
+              <div className="mt-2 pt-2 border-t border-blue-200/70 max-h-48 overflow-y-auto text-xs space-y-1">
+                {autoAssignResult.details.map((d, i) => (
+                  <div key={i} className="flex flex-wrap justify-between gap-2">
+                    <span className="font-medium truncate">{d.description} → {d.assignedTo}</span>
+                    <span className="text-blue-700">{d.month} ({d.status})</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
-        )}
-
-        {importResult && (
-
-          <div className={`mb-6 p-4 rounded-xl flex items-center justify-between ${importResult.success ? 'bg-green-50 text-green-800 border border-green-100' : 'bg-red-50 text-red-800 border border-red-100'}`}>
-
-            <span className="text-sm font-medium">{importResult.message}</span>
-
-            <button onClick={() => setImportResult(null)} className="text-current opacity-50 hover:opacity-100">
-
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M6 18L18 6M6 6l12 12" /></svg>
-
-            </button>
-
-          </div>
-
         )}
 
 
@@ -1203,6 +990,7 @@ function TransactionsContent() {
               <select value={filter.entityFilter} onChange={(e) => setFilter({ ...filter, entityFilter: e.target.value })} className="input">
                 <option value="">Todos</option>
                 <option value="unassigned">Sem atribuição{unassignedCount > 0 ? ` (${unassignedCount})` : ''}</option>
+                <option value="unallocated">Sem alocação</option>
                 <optgroup label="Frações">
                   {units.map((u) => <option key={u.id} value={`unit:${u.id}`}>{u.code}</option>)}
                 </optgroup>
@@ -1329,76 +1117,18 @@ function TransactionsContent() {
           </div>
         )}
 
-        {/* Import Report Modal */}
-        {importResult && (
-          <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm flex items-center justify-center z-[60] p-4">
-            <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg overflow-hidden animate-in fade-in zoom-in duration-200">
-              <div className={`p-6 text-white flex flex-col items-center gap-4 ${importResult.success ? 'bg-green-600' : 'bg-red-600'}`}>
-                <div className="w-16 h-16 bg-white/20 rounded-full flex items-center justify-center">
-                  {importResult.success ? (
-                    <svg className="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" /></svg>
-                  ) : (
-                    <svg className="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M6 18L18 6M6 6l12 12" /></svg>
-                  )}
-                </div>
-                <div className="text-center">
-                  <h2 className="text-2xl font-black uppercase tracking-tight">Resumo da Importação</h2>
-                  <p className="opacity-90 font-medium">Processamento concluído com sucesso</p>
-                </div>
-              </div>
-
-              <div className="p-8">
-                <div className="grid grid-cols-2 gap-4 mb-8">
-                  <div className="bg-gray-50 p-4 rounded-2xl border border-gray-100">
-                    <p className="text-[10px] font-bold text-gray-400 uppercase mb-1">Novas Transações</p>
-                    <p className="text-2xl font-black text-gray-900">{importResult.importedCount}</p>
-                  </div>
-                  <div className="bg-gray-50 p-4 rounded-2xl border border-gray-100">
-                    <p className="text-[10px] font-bold text-gray-400 uppercase mb-1">Duplicadas (Ignoradas)</p>
-                    <p className="text-2xl font-black text-gray-500">{importResult.duplicateCount}</p>
-                  </div>
-                  <div className="bg-blue-50 p-4 rounded-2xl border border-blue-100">
-                    <p className="text-[10px] font-bold text-blue-400 uppercase mb-1">Saldos Atualizados</p>
-                    <p className="text-2xl font-black text-blue-600">{importResult.updatedCount}</p>
-                  </div>
-                  <div className="bg-purple-50 p-4 rounded-2xl border border-purple-100">
-                    <p className="text-[10px] font-bold text-purple-400 uppercase mb-1">Atribuições Auto</p>
-                    <p className="text-2xl font-black text-purple-600">{importResult.autoAssignedCount}</p>
-                  </div>
-                </div>
-
-                <div className="p-4 bg-gray-900 rounded-2xl text-white flex justify-between items-center mb-8">
-                  <div>
-                    <p className="text-[10px] font-bold text-gray-400 uppercase">Novo Saldo Bancário</p>
-                    <p className="text-xl font-black">{importResult.latestBalance.toFixed(2)}€</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-[10px] font-bold text-gray-400 uppercase">Conta</p>
-                    <p className="text-sm font-bold opacity-80 italic text-primary-400">Montepio (DO)</p>
-                  </div>
-                </div>
-
-                {importResult.errors.length > 0 && (
-                  <div className="mb-8">
-                    <p className="text-[10px] font-bold text-red-500 uppercase mb-2">Erros Encontrados ({importResult.errors.length})</p>
-                    <div className="max-h-32 overflow-y-auto space-y-1 p-3 bg-red-50 rounded-xl border border-red-100">
-                      {importResult.errors.map((err, i) => (
-                        <p key={i} className="text-[11px] text-red-700 font-medium">#{i+1}: {err}</p>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <button 
-                  onClick={() => setImportResult(null)}
-                  className="w-full py-4 bg-gray-900 text-white rounded-2xl font-bold uppercase tracking-widest hover:bg-black transition-all shadow-lg active:scale-[0.98]"
-                >
-                  Fechar Relatório
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        <BankImportModal
+          isOpen={showImportModal}
+          onClose={() => setShowImportModal(false)}
+          onImported={() => {
+            fetchTransactions();
+            fetchMappings();
+            fetchUnassignedCount();
+            fetchUnits();
+          }}
+          units={units}
+          creditors={creditors}
+        />
         </div>
       </main>
     </div>
