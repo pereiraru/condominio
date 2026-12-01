@@ -428,6 +428,11 @@ export default function BankImportModal({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          fileName: preview?.fileName,
+          format: preview?.format ?? null,
+          totalRows: preview?.summary.totalRows ?? items.length,
+          duplicateCount: preview?.summary.duplicateCount ?? 0,
+          fileWarnings: (preview?.fileWarnings || []).map((w) => w.message),
           items: includedNew.map((i) => ({
             tempId: i.tempId,
             rowIndex: i.rowIndex,

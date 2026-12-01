@@ -391,3 +391,31 @@ model CondoMeeting {
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
 }
+
+// Audit log for bank extract uploads, commits, and errors
+model BankImportLog {
+  id                      String   @id @default(cuid())
+  fileName                String
+  format                  String?
+  phase                   String   // "preview" | "commit"
+  status                  String   // "success" | "partial" | "error"
+  actorName               String?
+  actorEmail              String?
+  totalRows               Int      @default(0)
+  importedCount           Int      @default(0)
+  duplicateCount          Int      @default(0)
+  updatedCount            Int      @default(0)
+  allocatedCount          Int      @default(0)
+  reconciledInvoicesCount Int      @default(0)
+  mappingsSavedCount      Int      @default(0)
+  errorCount              Int      @default(0)
+  latestBalance           Float?
+  savingsBalance          Float?
+  summaryMessage          String
+  errorsJson              String   @default("[]")
+  warningsJson            String   @default("[]")
+  detailsJson             String   @default("[]")
+  createdAt               DateTime @default(now())
+
+  @@index([createdAt])
+}

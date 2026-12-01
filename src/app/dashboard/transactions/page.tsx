@@ -7,6 +7,7 @@ import TransactionList from '@/components/TransactionList';
 import TransactionEditPanel from '@/components/TransactionEditPanel';
 import MonthCalendar from '@/components/MonthCalendar';
 import BankImportModal from '@/components/BankImportModal';
+import BankImportLogsModal from '@/components/BankImportLogsModal';
 import { Transaction, Unit, Creditor, MonthPaymentStatus } from '@/lib/types';
 
 interface DescriptionMapping {
@@ -43,6 +44,7 @@ function TransactionsContent() {
   const [saving, setSaving] = useState(false);
 
   const [showImportModal, setShowImportModal] = useState(false);
+  const [showImportLogsModal, setShowImportLogsModal] = useState(false);
 
   const [autoAssigning, setAutoAssigning] = useState(false);
   const [autoAssignResult, setAutoAssignResult] = useState<{
@@ -900,6 +902,14 @@ function TransactionsContent() {
 
             </button>
 
+            <button
+              type="button"
+              className="text-sm px-3 py-1.5 rounded-lg transition-all bg-gray-100 text-gray-600 hover:bg-gray-200"
+              onClick={() => setShowImportLogsModal(true)}
+            >
+              Logs de Importação
+            </button>
+
           </div>
 
           <div className="flex gap-2">
@@ -1128,6 +1138,11 @@ function TransactionsContent() {
           }}
           units={units}
           creditors={creditors}
+        />
+
+        <BankImportLogsModal
+          isOpen={showImportLogsModal}
+          onClose={() => setShowImportLogsModal(false)}
         />
         </div>
       </main>
