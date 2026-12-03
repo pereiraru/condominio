@@ -10,7 +10,7 @@ export async function GET() {
   }
 
   const accounts = await prisma.bankAccount.findMany({
-    include: { snapshots: { orderBy: { date: 'desc' } } },
+    include: { snapshots: { orderBy: [{ date: 'desc' }, { createdAt: 'desc' }] } },
     orderBy: { name: 'asc' },
   });
 

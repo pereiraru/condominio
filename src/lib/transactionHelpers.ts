@@ -11,6 +11,24 @@ export const EXPENSE_CATEGORIES = [
   { value: 'other', label: 'Outro' },
 ] as const;
 
+export type PaymentMethod = 'cash' | 'bank_transfer';
+export type AdHocPaymentOption = 'cash' | 'bank_pending' | 'bank_paid';
+
+export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
+  cash: 'Numerário (Caixa)',
+  bank_transfer: 'Transferência / Débito',
+};
+
+export function normalizePaymentMethod(value: unknown): PaymentMethod {
+  return value === 'cash' ? 'cash' : 'bank_transfer';
+}
+
+export function calculateNextCashBalance(currentBalance: number, expenseAmount: number): number {
+  const safeCurrent = Number.isFinite(currentBalance) ? currentBalance : 0;
+  const safeExpense = Number.isFinite(expenseAmount) ? Math.abs(expenseAmount) : 0;
+  return Math.round((safeCurrent - safeExpense + Number.EPSILON) * 100) / 100;
+}
+
 export interface RawMonthAllocationInput {
   month: string;
   amount: number;

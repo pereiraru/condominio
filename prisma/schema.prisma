@@ -128,6 +128,7 @@ model Transaction {
   balance          Float?
   type             String             // "payment", "expense", "fee", "transfer"
   category         String?            // "electricity", "maintenance", "bank_fee", "savings", etc.
+  paymentMethod    String             @default("bank_transfer") // "bank_transfer" | "cash"
   referenceMonth   String?            // "YYYY-MM" - legacy, kept for compatibility
   unitId           String?
   unit             Unit?              @relation(fields: [unitId], references: [id])
@@ -241,6 +242,7 @@ model SupplierInvoice {
   amountDue     Float        // Total invoice amount
   amountPaid    Float        @default(0)
   isPaid        Boolean      @default(false)
+  paymentMethod String       @default("bank_transfer") // "bank_transfer" | "cash"
   transactionId String?
   transaction   Transaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
   incidents     Incident[]

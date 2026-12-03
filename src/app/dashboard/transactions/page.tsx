@@ -8,8 +8,9 @@ import TransactionEditPanel from '@/components/TransactionEditPanel';
 import MonthCalendar from '@/components/MonthCalendar';
 import BankImportModal from '@/components/BankImportModal';
 import BankImportLogsModal from '@/components/BankImportLogsModal';
-import { EXPENSE_CATEGORIES } from '@/lib/transactionHelpers';
-import { Transaction, Unit, Creditor, MonthPaymentStatus } from '@/lib/types';
+import PendingExpensesPanel from '@/components/PendingExpensesPanel';
+import { AdHocPaymentOption, EXPENSE_CATEGORIES } from '@/lib/transactionHelpers';
+import { Transaction, Unit, Creditor, MonthPaymentStatus, SupplierInvoice } from '@/lib/types';
 
 interface DescriptionMapping {
   id: string;
@@ -60,6 +61,12 @@ function TransactionsContent() {
   const [showAutoAssignDetails, setShowAutoAssignDetails] = useState(false);
   const [unassignedCount, setUnassignedCount] = useState<number>(0);
 
+  // Pending invoices / expenses panel
+  const [pendingInvoices, setPendingInvoices] = useState<SupplierInvoice[]>([]);
+  const [bankExpensesForMatching, setBankExpensesForMatching] = useState<Transaction[]>([]);
+  const [showPendingPanel, setShowPendingPanel] = useState(false);
+  const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+
 
 
   const [filter, setFilter] = useState({
@@ -106,7 +113,7 @@ function TransactionsContent() {
 
     expenseMode: 'contract' as 'contract' | 'adhoc',
 
-    adHocStatus: 'paid' as 'paid' | 'pending',
+    adHocPaymentOption: 'bank_pending' as AdHocPaymentOption,
 
     category: 'maintenance',
 
@@ -151,6 +158,8 @@ function TransactionsContent() {
     fetchMappings();
 
     fetchUnassignedCount();
+
+    fetchPendingExpenses();
 
   }, []);
 
@@ -389,6 +398,24 @@ function TransactionsContent() {
     }
   };
 
+  const fetchPendingExpenses = async () => {
+    try {
+      const [invRes, expRes] = await Promise.all([
+        fetch('/api/supplier-invoices?isPaid=false'),
+        fetch('/api/transactions?type=expense&limit=100&offset=0'),
+      ]);
+      if (invRes.ok) {
+        setPendingInvoices(await invRes.json());
+      }
+      if (expRes.ok) {
+        const expData = await expRes.json();
+        setBankExpensesForMatching(expData.transactions || []);
+      }
+    } catch (error) {
+      console.error('Error fetching pending expenses:', error);
+    }
+  };
+
 
 
   const fetchMonthlyStatus = async (id: string, paramName: string) => {
@@ -571,7 +598,7 @@ function TransactionsContent() {
 
       expenseMode: 'contract',
 
-      adHocStatus: 'paid',
+      adHocPaymentOption: 'bank_pending',
 
       category: 'maintenance',
 
@@ -669,9 +696,9 @@ function TransactionsContent() {
 
       const isAdHocExpense = formData.type === 'expense' && formData.expenseMode === 'adhoc';
 
-      if (isAdHocExpense && formData.adHocStatus === 'pending') {
+      if (isAdHocExpense && formData.adHocPaymentOption === 'bank_pending') {
         if (!formData.creditorId) {
-          alert('Selecione ou crie um credor para registar uma fatura pendente.');
+          alert('Selecione ou crie um credor para registar uma despesa pendente.');
           return;
         }
         const res = await fetch('/api/supplier-invoices', {
@@ -686,21 +713,28 @@ function TransactionsContent() {
             invoiceNumber: formData.invoiceNumber.trim() || null,
             isPaid: false,
             amountPaid: 0,
+            paymentMethod: 'bank_transfer',
           }),
         });
         if (res.ok) {
           setShowModal(false);
           resetForm();
           fetchCreditors();
-          alert('Despesa pendente registada no credor (pronta a reconciliar no extrato).');
+          await fetchPendingExpenses();
+          setShowPendingPanel(true);
+          setActionFeedback(
+            `Despesa pendente "${formData.description.trim()}" (${Math.abs(amount).toFixed(2)} €) adicionada à lista de reconciliação.`
+          );
         } else {
           const data = await res.json().catch(() => ({}));
-          alert(`Erro: ${data.error || 'Falha ao registar fatura pendente'}`);
+          alert(`Erro: ${data.error || 'Falha ao registar despesa pendente'}`);
         }
         return;
       }
 
       const finalAmount = formData.type === 'expense' ? -Math.abs(amount) : Math.abs(amount);
+      const paymentMethod =
+        isAdHocExpense && formData.adHocPaymentOption === 'cash' ? 'cash' : 'bank_transfer';
 
       const allocs: { month: string; amount: number }[] = [];
 
@@ -748,6 +782,8 @@ function TransactionsContent() {
 
           isAdHoc: isAdHocExpense,
 
+          paymentMethod,
+
           category: formData.type === 'payment' ? 'monthly_fee' : (formData.category || null),
 
           invoiceNumber: isAdHocExpense && formData.invoiceNumber.trim() ? formData.invoiceNumber.trim() : null,
@@ -768,6 +804,15 @@ function TransactionsContent() {
 
       if (res.ok) {
 
+        const createdData = await res.json().catch(() => null);
+
+        if (createdData?.cashAccountUpdate?.updated) {
+          const cu = createdData.cashAccountUpdate;
+          setActionFeedback(
+            `Despesa em numerário registada — saldo ${cu.accountName || 'Caixa'}: ${Number(cu.previousBalance).toFixed(2)} € → ${Number(cu.newBalance).toFixed(2)} €.`
+          );
+        }
+
         setShowModal(false);
 
         resetForm();
@@ -775,6 +820,8 @@ function TransactionsContent() {
         fetchTransactions();
 
         fetchUnassignedCount();
+
+        fetchPendingExpenses();
 
       } else {
 
@@ -802,6 +849,7 @@ function TransactionsContent() {
         const data = await res.json();
         setAutoAssignResult(data);
         fetchUnassignedCount();
+        fetchPendingExpenses();
         // Auto-switch to show remaining unassigned transactions
         if (data.assigned > 0) {
           setFilter(f => ({ ...f, entityFilter: 'unassigned' }));
@@ -1031,6 +1079,29 @@ function TransactionsContent() {
               Logs de Importação
             </button>
 
+            <button
+              type="button"
+              onClick={() => setShowPendingPanel((v) => !v)}
+              className={`text-sm px-3 py-1.5 rounded-lg transition-all font-medium flex items-center gap-1.5 ${
+                showPendingPanel
+                  ? 'bg-amber-600 text-white'
+                  : pendingInvoices.length > 0
+                  ? 'bg-amber-100 text-amber-800 hover:bg-amber-200 border border-amber-300'
+                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+              }`}
+            >
+              <span>Despesas Pendentes</span>
+              {pendingInvoices.length > 0 && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-xs font-bold ${
+                    showPendingPanel ? 'bg-white/20 text-white' : 'bg-amber-600 text-white'
+                  }`}
+                >
+                  {pendingInvoices.length}
+                </span>
+              )}
+            </button>
+
           </div>
 
           <div className="flex gap-2">
@@ -1063,6 +1134,39 @@ function TransactionsContent() {
         </div>
 
 
+
+        {actionFeedback && (
+          <div className="mb-6 p-4 rounded-xl bg-emerald-50 text-emerald-900 border border-emerald-200 flex items-center justify-between gap-3">
+            <span className="text-sm font-medium">{actionFeedback}</span>
+            <button
+              type="button"
+              onClick={() => setActionFeedback(null)}
+              className="text-emerald-700 hover:text-emerald-950 p-1"
+              aria-label="Fechar aviso"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+        )}
+
+        {showPendingPanel && (
+          <PendingExpensesPanel
+            pendingInvoices={pendingInvoices}
+            bankExpenses={bankExpensesForMatching}
+            onReconciled={async (msg) => {
+              if (msg) setActionFeedback(msg);
+              await Promise.all([
+                fetchPendingExpenses(),
+                fetchTransactions(),
+                fetchUnassignedCount(),
+                fetchCreditors(),
+              ]);
+            }}
+            onClose={() => setShowPendingPanel(false)}
+          />
+        )}
 
         {autoAssignResult && (
           <div className="mb-6 p-4 rounded-xl bg-blue-50 text-blue-800 border border-blue-100 space-y-2">
@@ -1164,7 +1268,14 @@ function TransactionsContent() {
             )}
           </div>
           {selectedTx && (
-            <TransactionEditPanel transaction={selectedTx} units={units} creditors={creditors} onSave={() => { closePanel(); fetchTransactions(); fetchUnassignedCount(); }} onDelete={() => { closePanel(); fetchTransactions(); fetchUnassignedCount(); }} onClose={closePanel} />
+            <TransactionEditPanel
+              transaction={selectedTx}
+              units={units}
+              creditors={creditors}
+              onSave={() => { closePanel(); fetchTransactions(); fetchUnassignedCount(); fetchPendingExpenses(); }}
+              onDelete={() => { closePanel(); fetchTransactions(); fetchUnassignedCount(); fetchPendingExpenses(); }}
+              onClose={closePanel}
+            />
           )}
         </div>
 
@@ -1176,7 +1287,7 @@ function TransactionsContent() {
                 <div className="grid grid-cols-2 gap-4 mb-4">
                   <div>
                     <label className="label">Tipo *</label>
-                    <select className="input" value={formData.type} onChange={(e) => { setFormData({ ...formData, type: e.target.value, expenseMode: 'contract', adHocStatus: 'paid', invoiceNumber: '', unitId: '', creditorId: '' }); setShowNewCreditor(false); setSelectedMonths([]); setMonthStatus([]); }} required>
+                    <select className="input" value={formData.type} onChange={(e) => { setFormData({ ...formData, type: e.target.value, expenseMode: 'contract', adHocPaymentOption: 'bank_pending', invoiceNumber: '', unitId: '', creditorId: '' }); setShowNewCreditor(false); setSelectedMonths([]); setMonthStatus([]); }} required>
                       <option value="payment">Pagamento (entrada)</option>
                       <option value="expense">Despesa (saida)</option>
                     </select>
@@ -1205,7 +1316,7 @@ function TransactionsContent() {
                         <button
                           type="button"
                           onClick={() => {
-                            setFormData((prev) => ({ ...prev, expenseMode: 'contract', adHocStatus: 'paid' }));
+                            setFormData((prev) => ({ ...prev, expenseMode: 'contract', adHocPaymentOption: 'bank_pending' }));
                             setSelectedMonths([]);
                           }}
                           className={`py-2 px-3 rounded-lg text-xs font-bold transition-all ${
@@ -1235,43 +1346,66 @@ function TransactionsContent() {
 
                     {formData.expenseMode === 'adhoc' && (
                       <div>
-                        <label className="label text-xs">Estado *</label>
-                        <div className="grid grid-cols-2 gap-2 p-1 bg-gray-100 rounded-xl">
+                        <label className="label text-xs">Forma de Pagamento *</label>
+                        <div className="space-y-1.5">
                           <button
                             type="button"
-                            onClick={() => setFormData((prev) => ({ ...prev, adHocStatus: 'paid' }))}
-                            className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all ${
-                              formData.adHocStatus === 'paid'
-                                ? 'bg-white text-gray-900 shadow-sm'
-                                : 'text-gray-500 hover:text-gray-700'
+                            onClick={() => setFormData((prev) => ({ ...prev, adHocPaymentOption: 'bank_pending' }))}
+                            className={`w-full text-left p-2.5 rounded-xl border transition-all ${
+                              formData.adHocPaymentOption === 'bank_pending'
+                                ? 'bg-amber-50 border-amber-400 ring-1 ring-amber-300'
+                                : 'bg-white border-gray-200 hover:bg-gray-50'
                             }`}
                           >
-                            Já Paga (Registar Saída)
+                            <div className="text-xs font-bold text-gray-900">
+                              Transferência / Débito — A cobrar no banco
+                            </div>
+                            <p className="text-[11px] text-gray-600 mt-0.5">
+                              Guarda em Despesas Pendentes para associar ou reconciliar ao importar o extrato (evita duplicados).
+                            </p>
                           </button>
+
                           <button
                             type="button"
-                            onClick={() => setFormData((prev) => ({ ...prev, adHocStatus: 'pending' }))}
-                            className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all ${
-                              formData.adHocStatus === 'pending'
-                                ? 'bg-amber-600 text-white shadow-sm'
-                                : 'text-gray-500 hover:text-gray-700'
+                            onClick={() => setFormData((prev) => ({ ...prev, adHocPaymentOption: 'cash' }))}
+                            className={`w-full text-left p-2.5 rounded-xl border transition-all ${
+                              formData.adHocPaymentOption === 'cash'
+                                ? 'bg-teal-50 border-teal-400 ring-1 ring-teal-300'
+                                : 'bg-white border-gray-200 hover:bg-gray-50'
                             }`}
                           >
-                            Por Pagar (Fatura Pendente)
+                            <div className="text-xs font-bold text-gray-900">
+                              Numerário (Caixa)
+                            </div>
+                            <p className="text-[11px] text-gray-600 mt-0.5">
+                              Regista saída imediata em numerário e abate automaticamente ao saldo de Caixa.
+                            </p>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setFormData((prev) => ({ ...prev, adHocPaymentOption: 'bank_paid' }))}
+                            className={`w-full text-left p-2.5 rounded-xl border transition-all ${
+                              formData.adHocPaymentOption === 'bank_paid'
+                                ? 'bg-blue-50 border-blue-400 ring-1 ring-blue-300'
+                                : 'bg-white border-gray-200 hover:bg-gray-50'
+                            }`}
+                          >
+                            <div className="text-xs font-bold text-gray-900">
+                              Transferência / Débito — Já pago no banco
+                            </div>
+                            <p className="text-[11px] text-gray-600 mt-0.5">
+                              Regista saída bancária manual imediata. Usar apenas se não for importar este movimento no extrato.
+                            </p>
                           </button>
                         </div>
-                        {formData.adHocStatus === 'pending' && (
-                          <p className="text-[11px] text-amber-700 mt-1">
-                            Será criada uma fatura pendente no credor para reconciliar automaticamente no extrato.
-                          </p>
-                        )}
                       </div>
                     )}
 
                     <div>
                       <div className="flex items-center justify-between mb-1">
                         <label className="label !mb-0">
-                          Credor {formData.expenseMode === 'adhoc' && formData.adHocStatus === 'paid' ? '(opcional)' : '*'}
+                          Credor {formData.expenseMode === 'adhoc' && formData.adHocPaymentOption !== 'bank_pending' ? '(opcional)' : '*'}
                         </label>
                         <button
                           type="button"
@@ -1294,10 +1428,10 @@ function TransactionsContent() {
                           }));
                           setSelectedMonths([]);
                         }}
-                        required={formData.expenseMode === 'contract' || formData.adHocStatus === 'pending'}
+                        required={formData.expenseMode === 'contract' || formData.adHocPaymentOption === 'bank_pending'}
                       >
                         <option value="">
-                          {formData.expenseMode === 'adhoc' && formData.adHocStatus === 'paid'
+                          {formData.expenseMode === 'adhoc' && formData.adHocPaymentOption !== 'bank_pending'
                             ? '-- Sem credor (despesa avulsa) --'
                             : '-- Selecionar credor --'}
                         </option>
@@ -1449,6 +1583,7 @@ function TransactionsContent() {
             fetchTransactions();
             fetchMappings();
             fetchUnassignedCount();
+            fetchPendingExpenses();
             fetchUnits();
           }}
           units={units}

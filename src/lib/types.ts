@@ -112,12 +112,14 @@ export interface Transaction {
   balance?: number;
   type: 'payment' | 'expense' | 'fee' | 'transfer';
   category?: string;
+  paymentMethod?: 'bank_transfer' | 'cash' | string;
   referenceMonth?: string; // "YYYY-MM" (legacy)
   unitId?: string;
   unit?: Unit;
   creditorId?: string;
   creditor?: Creditor;
   monthAllocations?: TransactionMonth[];
+  supplierInvoices?: { id: string; invoiceNumber?: string | null; isPaid: boolean }[];
 }
 
 export interface MonthPaymentStatus {
@@ -196,6 +198,7 @@ export interface SupplierInvoice {
   amountDue: number;
   amountPaid: number;
   isPaid: boolean;
+  paymentMethod?: 'bank_transfer' | 'cash' | string;
   transactionId?: string;
   attachmentFilename?: string | null;
 }

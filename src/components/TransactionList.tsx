@@ -29,7 +29,9 @@ export default function TransactionList({ transactions, onRowClick, selectedId }
         </thead>
         <tbody>
           {transactions.map((tx, i) => {
-            const isUnassigned = !tx.unitId && !tx.creditorId && tx.category !== 'savings';
+            const isCash = tx.paymentMethod === 'cash';
+            const hasInvoice = Boolean(tx.supplierInvoices && tx.supplierInvoices.length > 0);
+            const isUnassigned = !tx.unitId && !tx.creditorId && tx.category !== 'savings' && !isCash;
             const hasAllocations = tx.monthAllocations && tx.monthAllocations.length > 0;
             const isSavings = tx.category === 'savings';
 
@@ -42,15 +44,35 @@ export default function TransactionList({ transactions, onRowClick, selectedId }
                 <td className="py-4 text-sm text-slate-500 whitespace-nowrap pr-3">
                   {new Date(tx.date).toLocaleDateString('pt-PT')}
                 </td>
-                <td className="py-4 text-sm text-slate-900 font-medium pr-3">{tx.description}</td>
+                <td className="py-4 text-sm text-slate-900 font-medium pr-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span>{tx.description}</span>
+                    {isCash && (
+                      <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-teal-50 text-teal-700 border border-teal-200">
+                        Numerário
+                      </span>
+                    )}
+                  </div>
+                </td>
                 <td className="py-4 text-sm text-slate-500 pr-3">
-                  {tx.unit?.code ?? tx.creditor?.name ?? (isSavings ? 'Poupança' : '—')}
+                  {tx.unit?.code ?? tx.creditor?.name ?? (isSavings ? 'Poupança' : isCash ? 'Caixa (Avulso)' : '—')}
                 </td>
                 <td className="py-4 text-center">
-                  {isUnassigned ? (
+                  {isCash ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-teal-50 text-teal-700 border border-teal-200">
+                      Numerário
+                    </span>
+                  ) : isUnassigned ? (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800">
                       <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
                       Sem atribuição
+                    </span>
+                  ) : hasInvoice ? (
+                    <span
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200"
+                      title={tx.supplierInvoices?.[0]?.invoiceNumber ? `Fatura: ${tx.supplierInvoices[0].invoiceNumber}` : 'Despesa ad-hoc com fatura associada'}
+                    >
+                      Ad-hoc / Fatura
                     </span>
                   ) : !hasAllocations && !isSavings ? (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600">

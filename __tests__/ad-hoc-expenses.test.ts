@@ -1,4 +1,8 @@
-import { normalizeManualTransactionAllocations } from '@/lib/transactionHelpers';
+import {
+  calculateNextCashBalance,
+  normalizeManualTransactionAllocations,
+  normalizePaymentMethod,
+} from '@/lib/transactionHelpers';
 
 describe('normalizeManualTransactionAllocations', () => {
   it('returns empty allocations for ad-hoc expenses when no explicit allocations are given', () => {
@@ -39,5 +43,20 @@ describe('normalizeManualTransactionAllocations', () => {
     ]);
     const total = result.reduce((sum, item) => sum + item.amount, 0);
     expect(Math.round(total * 100) / 100).toBe(100);
+  });
+});
+
+describe('payment methods & cash balance deduction', () => {
+  it('normalizes payment methods safely defaulting to bank_transfer', () => {
+    expect(normalizePaymentMethod('cash')).toBe('cash');
+    expect(normalizePaymentMethod('bank_transfer')).toBe('bank_transfer');
+    expect(normalizePaymentMethod(undefined)).toBe('bank_transfer');
+    expect(normalizePaymentMethod('unknown')).toBe('bank_transfer');
+  });
+
+  it('calculates exact next cash balance with cent rounding and handles negative expense inputs', () => {
+    expect(calculateNextCashBalance(39, 12.35)).toBe(26.65);
+    expect(calculateNextCashBalance(39, -15.4)).toBe(23.6);
+    expect(calculateNextCashBalance(10, 25)).toBe(-15);
   });
 });

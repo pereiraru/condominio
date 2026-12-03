@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { prisma } from '@/lib/prisma';
 import { authOptions } from '@/lib/auth';
-import { normalizeManualTransactionAllocations } from '@/lib/transactionHelpers';
+import { normalizeManualTransactionAllocations, normalizePaymentMethod } from '@/lib/transactionHelpers';
+import { deductFromCashAccount, CashAccountUpdateResult } from '@/lib/cashAccount';
 
 export async function GET(request: NextRequest) {
   const session = await getServerSession(authOptions);
@@ -56,7 +57,12 @@ export async function GET(request: NextRequest) {
     const [transactions, total] = await Promise.all([
       prisma.transaction.findMany({
         where,
-        include: { unit: true, creditor: true, monthAllocations: true },
+        include: {
+          unit: true,
+          creditor: true,
+          monthAllocations: true,
+          supplierInvoices: { select: { id: true, invoiceNumber: true, isPaid: true } },
+        },
         orderBy: { date: 'desc' },
         take: limit,
         skip: offset,
@@ -135,6 +141,8 @@ export async function POST(request: NextRequest) {
       typeof body.invoiceNumber === 'string' && body.invoiceNumber.trim()
         ? body.invoiceNumber.trim()
         : null;
+    const paymentMethod = normalizePaymentMethod(body.paymentMethod);
+    const shouldRecordInvoice = isAdHoc && Boolean(creditorId) && body.recordSupplierInvoice !== false;
 
     const result = await prisma.$transaction(async (tx) => {
       const transaction = await tx.transaction.create({
@@ -146,6 +154,7 @@ export async function POST(request: NextRequest) {
           balance: body.balance ? parseFloat(body.balance) : null,
           type,
           category: resolvedCategory,
+          paymentMethod,
           referenceMonth: singleMonth,
           unitId,
           creditorId,
@@ -163,7 +172,7 @@ export async function POST(request: NextRequest) {
         });
       }
 
-      if (isAdHoc && creditorId) {
+      if (shouldRecordInvoice && creditorId) {
         await tx.supplierInvoice.create({
           data: {
             invoiceNumber,
@@ -174,12 +183,18 @@ export async function POST(request: NextRequest) {
             amountDue: Math.abs(totalAmount),
             amountPaid: Math.abs(totalAmount),
             isPaid: true,
+            paymentMethod,
             transactionId: transaction.id,
           },
         });
       }
 
-      return tx.transaction.findUnique({
+      let cashAccountUpdate: CashAccountUpdateResult | undefined;
+      if (type === 'expense' && paymentMethod === 'cash') {
+        cashAccountUpdate = await deductFromCashAccount(tx, totalAmount, dateVal, description);
+      }
+
+      const fullTx = await tx.transaction.findUnique({
         where: { id: transaction.id },
         include: {
           unit: true,
@@ -188,9 +203,17 @@ export async function POST(request: NextRequest) {
           supplierInvoices: true,
         },
       });
+
+      return { fullTx, cashAccountUpdate };
     });
 
-    return NextResponse.json(result, { status: 201 });
+    return NextResponse.json(
+      {
+        ...result.fullTx,
+        ...(result.cashAccountUpdate ? { cashAccountUpdate: result.cashAccountUpdate } : {}),
+      },
+      { status: 201 }
+    );
   } catch (error) {
     console.error('Error creating transaction:', error);
     return NextResponse.json(

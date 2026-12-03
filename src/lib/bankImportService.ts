@@ -195,6 +195,7 @@ export async function analyzeBankExtract(
     prisma.transaction.findMany({
       where: {
         date: { gte: rangeStart, lte: rangeEnd },
+        paymentMethod: { not: 'cash' },
       },
       include: {
         monthAllocations: { select: { id: true }, take: 1 },
@@ -496,6 +497,7 @@ export async function commitBankExtract(
               gte: new Date(minDate.getTime() - 24 * 60 * 60 * 1000),
               lte: new Date(maxDate.getTime() + 48 * 60 * 60 * 1000),
             },
+            paymentMethod: { not: 'cash' },
           },
           include: {
             monthAllocations: { select: { id: true }, take: 1 },
@@ -541,6 +543,7 @@ export async function commitBankExtract(
             balance: item.balance,
             type: item.type,
             category: item.category || null,
+            paymentMethod: 'bank_transfer',
             unitId: item.unitId || null,
             creditorId: item.creditorId || null,
           },

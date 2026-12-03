@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { prisma } from '@/lib/prisma';
 import { authOptions } from '@/lib/auth';
+import { normalizePaymentMethod } from '@/lib/transactionHelpers';
 
 export async function GET(request: NextRequest) {
   const session = await getServerSession(authOptions);
@@ -77,6 +78,7 @@ export async function POST(request: NextRequest) {
       amountDue: body.amountDue,
       amountPaid: body.amountPaid || 0,
       isPaid: body.isPaid || false,
+      paymentMethod: normalizePaymentMethod(body.paymentMethod),
       transactionId: body.transactionId || null,
     },
     include: { creditor: { select: { name: true, category: true } } },
