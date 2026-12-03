@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { prisma } from '@/lib/prisma';
 import { authOptions } from '@/lib/auth';
+import { normalizeManualTransactionAllocations } from '@/lib/transactionHelpers';
 
 export async function GET(request: NextRequest) {
   const session = await getServerSession(authOptions);
@@ -36,6 +37,7 @@ export async function GET(request: NextRequest) {
         where.OR = [{ category: null }, { category: { not: 'savings' } }];
       } else if (unallocated === 'true') {
         where.monthAllocations = { none: {} };
+        where.supplierInvoices = { none: {} };
         where.OR = [{ category: null }, { category: { not: 'savings' } }];
         if (unitId) where.unitId = unitId;
         if (creditorId) where.creditorId = creditorId;
@@ -81,40 +83,111 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const months: string[] = body.months || [];
-    const totalAmount = parseFloat(body.amount);
+    const totalAmount = Number(body.amount);
+    const description = typeof body.description === 'string' ? body.description.trim() : '';
+    const dateVal = body.date ? new Date(body.date) : null;
+    const type = typeof body.type === 'string' ? body.type : '';
 
-    // Create a single transaction
-    const transaction = await prisma.transaction.create({
-      data: {
-        date: new Date(body.date),
-        valueDate: body.valueDate ? new Date(body.valueDate) : null,
-        description: body.description,
-        amount: totalAmount,
-        balance: body.balance ? parseFloat(body.balance) : null,
-        type: body.type,
-        category: body.category || null,
-        referenceMonth: months.length === 1 ? months[0] : (body.referenceMonth || null),
-        unitId: body.unitId || null,
-        creditorId: body.creditorId || null,
-      },
-    });
-
-    // Create month allocations if months specified
-    if (months.length > 0) {
-      const perMonth = Math.abs(totalAmount) / months.length;
-      await prisma.transactionMonth.createMany({
-        data: months.map((month) => ({
-          transactionId: transaction.id,
-          month,
-          amount: perMonth,
-        })),
-      });
+    if (!dateVal || Number.isNaN(dateVal.getTime())) {
+      return NextResponse.json({ error: 'Data inválida' }, { status: 400 });
+    }
+    if (!description) {
+      return NextResponse.json({ error: 'Descrição obrigatória' }, { status: 400 });
+    }
+    if (!Number.isFinite(totalAmount) || totalAmount === 0) {
+      return NextResponse.json({ error: 'Valor inválido' }, { status: 400 });
+    }
+    if (!type) {
+      return NextResponse.json({ error: 'Tipo de transação obrigatório' }, { status: 400 });
     }
 
-    const result = await prisma.transaction.findUnique({
-      where: { id: transaction.id },
-      include: { unit: true, creditor: true, monthAllocations: true },
+    const isAdHoc = Boolean(body.isAdHoc && type === 'expense');
+    const creditorId = typeof body.creditorId === 'string' && body.creditorId.trim() ? body.creditorId.trim() : null;
+    const unitId = typeof body.unitId === 'string' && body.unitId.trim() ? body.unitId.trim() : null;
+
+    let resolvedCategory: string | null =
+      typeof body.category === 'string' && body.category.trim() ? body.category.trim() : null;
+
+    if (!resolvedCategory && creditorId) {
+      const creditor = await prisma.creditor.findUnique({
+        where: { id: creditorId },
+        select: { category: true },
+      });
+      resolvedCategory = creditor?.category ?? null;
+    }
+    if (!resolvedCategory && type === 'payment') {
+      resolvedCategory = 'monthly_fee';
+    }
+
+    const allocations = normalizeManualTransactionAllocations({
+      totalAmount,
+      isAdHoc,
+      monthAllocations: body.monthAllocations,
+      months: body.months,
+    });
+
+    const singleMonth =
+      allocations.length === 1 && /^\d{4}-\d{2}$/.test(allocations[0].month)
+        ? allocations[0].month
+        : (body.referenceMonth || null);
+
+    const invoiceNumber =
+      typeof body.invoiceNumber === 'string' && body.invoiceNumber.trim()
+        ? body.invoiceNumber.trim()
+        : null;
+
+    const result = await prisma.$transaction(async (tx) => {
+      const transaction = await tx.transaction.create({
+        data: {
+          date: dateVal,
+          valueDate: body.valueDate ? new Date(body.valueDate) : null,
+          description,
+          amount: totalAmount,
+          balance: body.balance ? parseFloat(body.balance) : null,
+          type,
+          category: resolvedCategory,
+          referenceMonth: singleMonth,
+          unitId,
+          creditorId,
+        },
+      });
+
+      if (allocations.length > 0) {
+        await tx.transactionMonth.createMany({
+          data: allocations.map((a) => ({
+            transactionId: transaction.id,
+            month: a.month,
+            amount: a.amount,
+            extraChargeId: a.extraChargeId,
+          })),
+        });
+      }
+
+      if (isAdHoc && creditorId) {
+        await tx.supplierInvoice.create({
+          data: {
+            invoiceNumber,
+            date: dateVal,
+            creditorId,
+            description,
+            category: resolvedCategory || 'other',
+            amountDue: Math.abs(totalAmount),
+            amountPaid: Math.abs(totalAmount),
+            isPaid: true,
+            transactionId: transaction.id,
+          },
+        });
+      }
+
+      return tx.transaction.findUnique({
+        where: { id: transaction.id },
+        include: {
+          unit: true,
+          creditor: true,
+          monthAllocations: true,
+          supplierInvoices: true,
+        },
+      });
     });
 
     return NextResponse.json(result, { status: 201 });

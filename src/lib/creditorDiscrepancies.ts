@@ -112,9 +112,9 @@ export async function getCreditorDiscrepancies(creditorId?: string) {
       const txMonth = txDateStr.slice(0, 7);
       const absAmt = Math.abs(tx.amount);
 
-      // Allocation integrity check (exclude savings transfers)
+      // Allocation integrity check (exclude savings transfers and invoice-backed ad-hoc expenses)
       if (tx.category !== 'savings') {
-        if (tx.monthAllocations.length === 0) {
+        if (tx.monthAllocations.length === 0 && tx.supplierInvoices.length === 0) {
           pushItem(
             `unallocated-tx:${tx.id}`,
             'allocation_mismatch',

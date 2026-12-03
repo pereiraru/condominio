@@ -8,20 +8,11 @@ import TransactionEditPanel from '@/components/TransactionEditPanel';
 import FeeHistoryManager from '@/components/FeeHistoryManager';
 import SupplierInvoicesManager from '@/components/SupplierInvoicesManager';
 import CreditorDiscrepanciesPanel from '@/components/CreditorDiscrepanciesPanel';
+import AdHocExpenseModal from '@/components/AdHocExpenseModal';
+import { EXPENSE_CATEGORIES } from '@/lib/transactionHelpers';
 import { Creditor, Transaction, FeeHistory, DescriptionMapping } from '@/lib/types';
 
-const CATEGORIES = [
-  { value: 'electricity', label: 'Eletricidade' },
-  { value: 'water', label: 'Água' },
-  { value: 'gas', label: 'Gás' },
-  { value: 'maintenance', label: 'Manutenção' },
-  { value: 'insurance', label: 'Seguro' },
-  { value: 'cleaning', label: 'Limpeza' },
-  { value: 'elevator', label: 'Elevador' },
-  { value: 'bank_fee', label: 'Taxa Bancária' },
-  { value: 'savings', label: 'Poupança / Fundo Reserva' },
-  { value: 'other', label: 'Outro' },
-];
+const CATEGORIES = EXPENSE_CATEGORIES;
 
 function getCategoryLabel(value: string) {
   return CATEGORIES.find((c) => c.value === value)?.label ?? value;
@@ -76,6 +67,8 @@ export default function CreditorDetailPage() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploadingFile, setUploadingFile] = useState(false);
+  const [showAdHocModal, setShowAdHocModal] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     fetchCreditor();
@@ -218,15 +211,24 @@ export default function CreditorDetailPage() {
                 Voltar
               </button>
               {isAdmin && (
-                <button onClick={handleSave} disabled={saving} className="btn-primary flex items-center gap-2 px-6">
-                  {saving ? 'A guardar...' : 'Guardar Alterações'}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowAdHocModal(true)}
+                    className="btn-secondary flex items-center gap-2 border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                  >
+                    + Despesa Ad-hoc
+                  </button>
+                  <button onClick={handleSave} disabled={saving} className="btn-primary flex items-center gap-2 px-6">
+                    {saving ? 'A guardar...' : 'Guardar Alterações'}
+                  </button>
+                </>
               )}
             </div>
           </div>
 
           {/* Discrepancies / Verification Panel */}
-          {isAdmin && <CreditorDiscrepanciesPanel creditorId={id} />}
+          {isAdmin && <CreditorDiscrepanciesPanel key={`disc-${refreshKey}`} creditorId={id} />}
 
           {/* Navigation Tabs */}
           <div className="flex gap-1 mb-8 bg-gray-200/50 p-1.5 rounded-2xl w-fit">
@@ -454,6 +456,7 @@ export default function CreditorDetailPage() {
 
               {/* Pending Supplier Invoices / Expenses */}
               <SupplierInvoicesManager
+                key={`inv-${refreshKey}`}
                 creditorId={id}
                 category={creditor.category}
                 readOnly={!isAdmin}
@@ -522,6 +525,20 @@ export default function CreditorDetailPage() {
               </div>
             </div>
           )}
+
+          <AdHocExpenseModal
+            isOpen={showAdHocModal}
+            onClose={() => setShowAdHocModal(false)}
+            creditor={{
+              id: creditor.id,
+              name: creditor.name,
+              category: creditor.category,
+            }}
+            onCreated={async () => {
+              await Promise.all([fetchCreditor(), fetchPaymentHistory()]);
+              setRefreshKey((k) => k + 1);
+            }}
+          />
         </div>
       </main>
     </div>

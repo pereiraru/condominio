@@ -8,6 +8,7 @@ import TransactionEditPanel from '@/components/TransactionEditPanel';
 import MonthCalendar from '@/components/MonthCalendar';
 import BankImportModal from '@/components/BankImportModal';
 import BankImportLogsModal from '@/components/BankImportLogsModal';
+import { EXPENSE_CATEGORIES } from '@/lib/transactionHelpers';
 import { Transaction, Unit, Creditor, MonthPaymentStatus } from '@/lib/types';
 
 interface DescriptionMapping {
@@ -103,6 +104,14 @@ function TransactionsContent() {
 
     type: 'payment',
 
+    expenseMode: 'contract' as 'contract' | 'adhoc',
+
+    adHocStatus: 'paid' as 'paid' | 'pending',
+
+    category: 'maintenance',
+
+    invoiceNumber: '',
+
     unitId: searchParams.get('unitId') || '',
 
     creditorId: '',
@@ -111,6 +120,14 @@ function TransactionsContent() {
 
     prevDebtAmount: '',
 
+  });
+
+  const [showNewCreditor, setShowNewCreditor] = useState(false);
+  const [creatingCreditor, setCreatingCreditor] = useState(false);
+  const [newCreditorForm, setNewCreditorForm] = useState({
+    name: '',
+    category: 'maintenance',
+    isFixed: false,
   });
 
   const [calendarYear, setCalendarYear] = useState(new Date().getFullYear());
@@ -147,9 +164,18 @@ function TransactionsContent() {
 
 
 
-  // Fetch monthly status and debt info when unit changes
+  // Fetch monthly status and debt info when unit/contract creditor changes
 
   useEffect(() => {
+
+    const isAdHocExpense = formData.type === 'expense' && formData.expenseMode === 'adhoc';
+
+    if (isAdHocExpense) {
+      setMonthStatus([]);
+      setExpectedAmount(0);
+      setOwnerRemainingPrevDebt(0);
+      return;
+    }
 
     const targetId = formData.type === 'payment' ? formData.unitId : formData.creditorId;
 
@@ -185,13 +211,15 @@ function TransactionsContent() {
 
     }
 
-  }, [formData.unitId, formData.creditorId, formData.type, calendarYear]);
+  }, [formData.unitId, formData.creditorId, formData.type, formData.expenseMode, calendarYear]);
 
 
 
   // Auto-suggest months when amount changes
 
   useEffect(() => {
+
+    if (formData.type === 'expense' && formData.expenseMode === 'adhoc') return;
 
     if (!formData.amount || !expectedAmount || selectedMonths.length > 0 || formData.prevDebtEnabled) return;
 
@@ -541,6 +569,14 @@ function TransactionsContent() {
 
       type: 'payment',
 
+      expenseMode: 'contract',
+
+      adHocStatus: 'paid',
+
+      category: 'maintenance',
+
+      invoiceNumber: '',
+
       unitId: '',
 
       creditorId: '',
@@ -551,6 +587,9 @@ function TransactionsContent() {
 
     });
 
+    setShowNewCreditor(false);
+    setNewCreditorForm({ name: '', category: 'maintenance', isFixed: false });
+
     setSelectedMonths([]);
 
     setMonthStatus([]);
@@ -559,6 +598,45 @@ function TransactionsContent() {
 
     setCalendarYear(new Date().getFullYear());
 
+  }
+
+  async function handleCreateInlineCreditor() {
+    const trimmedName = newCreditorForm.name.trim();
+    if (!trimmedName) {
+      alert('Indique o nome do novo credor.');
+      return;
+    }
+
+    setCreatingCreditor(true);
+    try {
+      const res = await fetch('/api/creditors', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: trimmedName,
+          category: newCreditorForm.category,
+          isFixed: newCreditorForm.isFixed,
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        alert(`Erro ao criar credor: ${data.error || 'Falha no servidor'}`);
+        return;
+      }
+      const created: Creditor = await res.json();
+      await fetchCreditors();
+      setFormData((prev) => ({
+        ...prev,
+        creditorId: created.id,
+        category: created.category || prev.category,
+      }));
+      setNewCreditorForm({ name: '', category: 'maintenance', isFixed: false });
+      setShowNewCreditor(false);
+    } catch {
+      alert('Erro ao criar credor');
+    } finally {
+      setCreatingCreditor(false);
+    }
   }
 
 
@@ -584,6 +662,43 @@ function TransactionsContent() {
     try {
 
       const amount = parseFloat(formData.amount);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        alert('Indique um valor válido superior a 0.');
+        return;
+      }
+
+      const isAdHocExpense = formData.type === 'expense' && formData.expenseMode === 'adhoc';
+
+      if (isAdHocExpense && formData.adHocStatus === 'pending') {
+        if (!formData.creditorId) {
+          alert('Selecione ou crie um credor para registar uma fatura pendente.');
+          return;
+        }
+        const res = await fetch('/api/supplier-invoices', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            creditorId: formData.creditorId,
+            category: formData.category || 'other',
+            description: formData.description.trim(),
+            amountDue: Math.abs(amount),
+            date: formData.date,
+            invoiceNumber: formData.invoiceNumber.trim() || null,
+            isPaid: false,
+            amountPaid: 0,
+          }),
+        });
+        if (res.ok) {
+          setShowModal(false);
+          resetForm();
+          fetchCreditors();
+          alert('Despesa pendente registada no credor (pronta a reconciliar no extrato).');
+        } else {
+          const data = await res.json().catch(() => ({}));
+          alert(`Erro: ${data.error || 'Falha ao registar fatura pendente'}`);
+        }
+        return;
+      }
 
       const finalAmount = formData.type === 'expense' ? -Math.abs(amount) : Math.abs(amount);
 
@@ -593,7 +708,7 @@ function TransactionsContent() {
 
 
 
-      if (formData.prevDebtEnabled && parseFloat(formData.prevDebtAmount) > 0) {
+      if (!isAdHocExpense && formData.prevDebtEnabled && parseFloat(formData.prevDebtAmount) > 0) {
 
         const pdAmt = parseFloat(formData.prevDebtAmount);
 
@@ -605,7 +720,7 @@ function TransactionsContent() {
 
 
 
-      if (selectedMonths.length > 0) {
+      if (!isAdHocExpense && selectedMonths.length > 0) {
 
         const perMonth = remaining / selectedMonths.length;
 
@@ -625,21 +740,25 @@ function TransactionsContent() {
 
           date: formData.date,
 
-          description: formData.description,
+          description: formData.description.trim(),
 
           amount: finalAmount,
 
           type: formData.type,
 
-          category: formData.type === 'payment' ? 'monthly_fee' : null,
+          isAdHoc: isAdHocExpense,
+
+          category: formData.type === 'payment' ? 'monthly_fee' : (formData.category || null),
+
+          invoiceNumber: isAdHocExpense && formData.invoiceNumber.trim() ? formData.invoiceNumber.trim() : null,
 
           unitId: formData.type === 'payment' ? formData.unitId || null : null,
 
           creditorId: formData.type === 'expense' ? formData.creditorId || null : null,
 
-          monthAllocations: allocs.length > 0 ? allocs : undefined,
+          monthAllocations: !isAdHocExpense && allocs.length > 0 ? allocs : undefined,
 
-          months: (selectedMonths.length > 0 && allocs.length === 0) ? selectedMonths : undefined,
+          months: !isAdHocExpense && selectedMonths.length > 0 && allocs.length === 0 ? selectedMonths : undefined,
 
         }),
 
@@ -654,6 +773,8 @@ function TransactionsContent() {
         resetForm();
 
         fetchTransactions();
+
+        fetchUnassignedCount();
 
       } else {
 
@@ -1055,7 +1176,7 @@ function TransactionsContent() {
                 <div className="grid grid-cols-2 gap-4 mb-4">
                   <div>
                     <label className="label">Tipo *</label>
-                    <select className="input" value={formData.type} onChange={(e) => { setFormData({ ...formData, type: e.target.value, unitId: '', creditorId: '' }); setSelectedMonths([]); setMonthStatus([]); }} required>
+                    <select className="input" value={formData.type} onChange={(e) => { setFormData({ ...formData, type: e.target.value, expenseMode: 'contract', adHocStatus: 'paid', invoiceNumber: '', unitId: '', creditorId: '' }); setShowNewCreditor(false); setSelectedMonths([]); setMonthStatus([]); }} required>
                       <option value="payment">Pagamento (entrada)</option>
                       <option value="expense">Despesa (saida)</option>
                     </select>
@@ -1077,12 +1198,206 @@ function TransactionsContent() {
                 )}
 
                 {formData.type === 'expense' && (
-                  <div className="mb-4">
-                    <label className="label">Credor *</label>
-                    <select className="input" value={formData.creditorId} onChange={(e) => { setFormData({ ...formData, creditorId: e.target.value }); setSelectedMonths([]); }} required>
-                      <option value="">-- Selecionar credor --</option>
-                      {creditors.map((creditor) => <option key={creditor.id} value={creditor.id}>{creditor.name} {creditor.amountDue ? `- ${creditor.amountDue} EUR` : ''}</option>)}
-                    </select>
+                  <div className="space-y-4 mb-4">
+                    <div>
+                      <label className="label text-xs">Natureza da Despesa *</label>
+                      <div className="grid grid-cols-2 gap-2 p-1 bg-gray-100 rounded-xl">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormData((prev) => ({ ...prev, expenseMode: 'contract', adHocStatus: 'paid' }));
+                            setSelectedMonths([]);
+                          }}
+                          className={`py-2 px-3 rounded-lg text-xs font-bold transition-all ${
+                            formData.expenseMode === 'contract'
+                              ? 'bg-white text-gray-900 shadow-sm'
+                              : 'text-gray-500 hover:text-gray-700'
+                          }`}
+                        >
+                          Mensalidade / Contrato
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormData((prev) => ({ ...prev, expenseMode: 'adhoc' }));
+                            setSelectedMonths([]);
+                          }}
+                          className={`py-2 px-3 rounded-lg text-xs font-bold transition-all ${
+                            formData.expenseMode === 'adhoc'
+                              ? 'bg-amber-600 text-white shadow-sm'
+                              : 'text-gray-500 hover:text-gray-700'
+                          }`}
+                        >
+                          Despesa Ad-hoc (Pontual)
+                        </button>
+                      </div>
+                    </div>
+
+                    {formData.expenseMode === 'adhoc' && (
+                      <div>
+                        <label className="label text-xs">Estado *</label>
+                        <div className="grid grid-cols-2 gap-2 p-1 bg-gray-100 rounded-xl">
+                          <button
+                            type="button"
+                            onClick={() => setFormData((prev) => ({ ...prev, adHocStatus: 'paid' }))}
+                            className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all ${
+                              formData.adHocStatus === 'paid'
+                                ? 'bg-white text-gray-900 shadow-sm'
+                                : 'text-gray-500 hover:text-gray-700'
+                            }`}
+                          >
+                            Já Paga (Registar Saída)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setFormData((prev) => ({ ...prev, adHocStatus: 'pending' }))}
+                            className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all ${
+                              formData.adHocStatus === 'pending'
+                                ? 'bg-amber-600 text-white shadow-sm'
+                                : 'text-gray-500 hover:text-gray-700'
+                            }`}
+                          >
+                            Por Pagar (Fatura Pendente)
+                          </button>
+                        </div>
+                        {formData.adHocStatus === 'pending' && (
+                          <p className="text-[11px] text-amber-700 mt-1">
+                            Será criada uma fatura pendente no credor para reconciliar automaticamente no extrato.
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="label !mb-0">
+                          Credor {formData.expenseMode === 'adhoc' && formData.adHocStatus === 'paid' ? '(opcional)' : '*'}
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setShowNewCreditor((v) => !v)}
+                          className="text-xs font-semibold text-primary-600 hover:underline"
+                        >
+                          {showNewCreditor ? 'Fechar novo credor' : '+ Novo Credor'}
+                        </button>
+                      </div>
+                      <select
+                        className="input"
+                        value={formData.creditorId}
+                        onChange={(e) => {
+                          const cid = e.target.value;
+                          const matched = creditors.find((c) => c.id === cid);
+                          setFormData((prev) => ({
+                            ...prev,
+                            creditorId: cid,
+                            category: matched?.category || prev.category,
+                          }));
+                          setSelectedMonths([]);
+                        }}
+                        required={formData.expenseMode === 'contract' || formData.adHocStatus === 'pending'}
+                      >
+                        <option value="">
+                          {formData.expenseMode === 'adhoc' && formData.adHocStatus === 'paid'
+                            ? '-- Sem credor (despesa avulsa) --'
+                            : '-- Selecionar credor --'}
+                        </option>
+                        {creditors.map((creditor) => (
+                          <option key={creditor.id} value={creditor.id}>
+                            {creditor.name}
+                            {formData.expenseMode === 'contract' && creditor.amountDue ? ` - ${creditor.amountDue} EUR` : ''}
+                          </option>
+                        ))}
+                      </select>
+
+                      {showNewCreditor && (
+                        <div className="mt-3 p-3 rounded-xl border border-blue-200 bg-blue-50/50 space-y-3">
+                          <p className="text-xs font-bold text-gray-800">Criar e Selecionar Novo Credor</p>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input
+                              type="text"
+                              className="input text-sm bg-white"
+                              placeholder="Nome do credor *"
+                              value={newCreditorForm.name}
+                              onChange={(e) =>
+                                setNewCreditorForm((prev) => ({ ...prev, name: e.target.value }))
+                              }
+                            />
+                            <select
+                              className="input text-sm bg-white"
+                              value={newCreditorForm.category}
+                              onChange={(e) =>
+                                setNewCreditorForm((prev) => ({ ...prev, category: e.target.value }))
+                              }
+                            >
+                              {EXPENSE_CATEGORIES.map((cat) => (
+                                <option key={cat.value} value={cat.value}>
+                                  {cat.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="flex items-center gap-2 text-xs text-gray-700 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={newCreditorForm.isFixed}
+                                onChange={(e) =>
+                                  setNewCreditorForm((prev) => ({ ...prev, isFixed: e.target.checked }))
+                                }
+                                className="rounded border-gray-300"
+                              />
+                              Despesa fixa mensal
+                            </label>
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setShowNewCreditor(false)}
+                                className="px-3 py-1.5 text-xs rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50"
+                              >
+                                Cancelar
+                              </button>
+                              <button
+                                type="button"
+                                disabled={creatingCreditor}
+                                onClick={handleCreateInlineCreditor}
+                                className="px-3 py-1.5 text-xs rounded-lg bg-primary-600 text-white font-semibold hover:bg-primary-700 disabled:opacity-50"
+                              >
+                                {creatingCreditor ? 'A criar...' : 'Criar e Selecionar'}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {formData.expenseMode === 'adhoc' && (
+                      <div className="grid grid-cols-2 gap-4">
+                        <div>
+                          <label className="label text-xs">Categoria *</label>
+                          <select
+                            className="input"
+                            value={formData.category}
+                            onChange={(e) => setFormData((prev) => ({ ...prev, category: e.target.value }))}
+                          >
+                            {EXPENSE_CATEGORIES.map((cat) => (
+                              <option key={cat.value} value={cat.value}>
+                                {cat.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="label text-xs">N.º Fatura / Ref. (opcional)</label>
+                          <input
+                            type="text"
+                            className="input"
+                            placeholder="Ex.: FT 2026/123"
+                            value={formData.invoiceNumber}
+                            onChange={(e) => setFormData((prev) => ({ ...prev, invoiceNumber: e.target.value }))}
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1097,7 +1412,7 @@ function TransactionsContent() {
                   </div>
                 </div>
 
-                {((formData.type === 'payment' && formData.unitId) || (formData.type === 'expense' && formData.creditorId)) && (
+                {((formData.type === 'payment' && formData.unitId) || (formData.type === 'expense' && formData.expenseMode === 'contract' && formData.creditorId)) && (
                   <div className="mb-4 p-4 bg-gray-50 rounded-lg">
                     <label className="label mb-2">Meses de referencia</label>
                     <MonthCalendar year={calendarYear} onYearChange={setCalendarYear} monthStatus={monthStatus} selectedMonths={selectedMonths} onToggleMonth={handleToggleMonth} minYear={2024} />
